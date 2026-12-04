@@ -1,0 +1,1767 @@
+-- FUCK ANTICHEAT HUB v6 (iOS 27 Bouncy Premium Sound Edition)
+
+local Players = game:GetService("Players")
+local UserInputService = game:GetService("UserInputService")
+local RunService = game:GetService("RunService")
+local TweenService = game:GetService("TweenService")
+local Workspace = game:GetService("Workspace")
+local Debris = game:GetService("Debris")
+
+local localPlayer = Players.LocalPlayer
+local camera = Workspace.CurrentCamera
+
+local character = localPlayer.Character or localPlayer.CharacterAdded:Wait()
+local humanoid = character:WaitForChild("Humanoid")
+local root = character:WaitForChild("HumanoidRootPart")
+
+-- ────────────────────────────────────────────
+-- MAIN GUI & LOGO DECAL CONFIGURATION
+-- ────────────────────────────────────────────
+local GUI_BACKGROUND_DECAL_ID = "107199540648476" -- Main GUI Background Decal ID
+local MAIN_LOGO_DECAL_ID       = "73945974640057"  -- Main Logo / Minimized Icon Decal ID
+
+local function getAssetUrl(id)
+    local cleanId = tostring(id):match("%d+")
+    return cleanId and ("rbxthumb://type=Asset&id=" .. cleanId .. "&w=420&h=420") or ""
+end
+
+-- State Variables
+local menuVisible = false 
+local animating = false
+local flying = false
+local flySpeed = 50
+local walkSpeed = 16
+local espEnabled = false
+local speedEnabled = false
+local bv, bg
+
+local tpWalkEnabled = false
+local tpWalkSpeed = 50
+local noclipEnabled = false
+local spectatingEnabled = false
+
+local aimAssistEnabled = false
+local FOV_RADIUS = 150
+local aimSmoothInput = 5
+local aimTargetPart = "Head"
+local aimActive = false
+local currentTarget = nil
+local IGNORE_LIST = {localPlayer.Character, camera}
+
+-- ────────────────────────────────────────────
+-- CUSTOMIZABLE FOV DECAL SYSTEM
+-- ────────────────────────────────────────────
+local fovDecalId = "2564645298"
+local fovDecalTransparency = 0.2
+local fovDecalEnabled = true
+local fovDecalRotationSpeed = 100
+local showDefaultFovCircle = false
+
+local currentTab = "Combat"
+local rainbowEnabled = true
+local currentTheme = "OLED"
+
+-- ────────────────────────────────────────────
+-- CUSTOM CURSOR CONFIGURATION & DYNAMIC ENGINE
+-- ────────────────────────────────────────────
+local customCursorId = "2564645298"
+local customCursorEnabled = true
+local customCursorSize = 28
+
+local function updateSystemCursorState()
+    if customCursorEnabled then
+        UserInputService.MouseIconEnabled = false
+        if Enum.OverrideMouseIconBehavior then
+            UserInputService.OverrideMouseIconBehavior = Enum.OverrideMouseIconBehavior.ForceHide
+        end
+    else
+        UserInputService.MouseIconEnabled = true
+        if Enum.OverrideMouseIconBehavior then
+            UserInputService.OverrideMouseIconBehavior = Enum.OverrideMouseIconBehavior.None
+        end
+    end
+end
+
+updateSystemCursorState()
+
+local CursorGui = Instance.new("ScreenGui")
+CursorGui.Name = "FACHub_CustomCursor"
+CursorGui.ResetOnSpawn = false
+CursorGui.DisplayOrder = 1000000000
+CursorGui.IgnoreGuiInset = true
+
+if gethui then
+    CursorGui.Parent = gethui()
+else
+    CursorGui.Parent = game:GetService("CoreGui") or localPlayer:WaitForChild("PlayerGui")
+end
+
+local CustomCursorImage = Instance.new("ImageLabel")
+CustomCursorImage.Name = "CustomCursor"
+CustomCursorImage.Size = UDim2.new(0, customCursorSize, 0, customCursorSize)
+CustomCursorImage.AnchorPoint = Vector2.new(0.5, 0.5)
+CustomCursorImage.BackgroundTransparency = 1
+CustomCursorImage.Visible = false
+CustomCursorImage.ZIndex = 999999999
+CustomCursorImage.Parent = CursorGui
+
+local function setCursorImage(assetId)
+    local cleanId = tostring(assetId):match("%d+")
+    if not cleanId then return end
+    
+    local success, objects = pcall(function()
+        return game:GetObjects("rbxassetid://" .. cleanId)
+    end)
+    
+    if success and objects and objects[1] and objects[1]:IsA("Decal") then
+        CustomCursorImage.Image = objects[1].Texture
+    else
+        CustomCursorImage.Image = "rbxthumb://type=Asset&id=" .. cleanId .. "&w=150&h=150"
+    end
+end
+
+setCursorImage(customCursorId)
+
+-- ────────────────────────────────────────────
+-- AUDIO SYSTEM ENGINE
+-- ────────────────────────────────────────────
+local HOVER_SOUND_ID = "rbxassetid://7147420522"
+local CLICK_SOUND_ID = "rbxassetid://4485382910"
+
+local function playAudio(soundId, volume)
+    task.spawn(function()
+        local sound = Instance.new("Sound")
+        sound.SoundId = soundId
+        sound.Volume = volume or 0.5
+        sound.Parent = Workspace
+        sound:Play()
+        Debris:AddItem(sound, 3)
+    end)
+end
+
+local function getEngineSmoothness()
+    if aimSmoothInput >= 10 then return 1.0 end
+    return math.clamp(aimSmoothInput * 0.08, 0.01, 0.95)
+end
+
+-- ────────────────────────────────────────────
+-- ADVANCED DRAWING ENVIRONMENT + DECAL FOV
+-- ────────────────────────────────────────────
+local fovCircle = Drawing.new("Circle")
+fovCircle.Thickness = 2
+fovCircle.Visible = false
+fovCircle.Color = Color3.fromRGB(255, 60, 60)
+fovCircle.Filled = false
+fovCircle.Transparency = 0.8
+fovCircle.Radius = FOV_RADIUS
+
+local FovDecalGui = Instance.new("ScreenGui")
+FovDecalGui.Name = "FACHub_FOV_Decal"
+FovDecalGui.ResetOnSpawn = false
+FovDecalGui.DisplayOrder = 999999998
+FovDecalGui.IgnoreGuiInset = true
+
+if gethui then
+    FovDecalGui.Parent = gethui()
+else
+    FovDecalGui.Parent = game:GetService("CoreGui") or localPlayer:WaitForChild("PlayerGui")
+end
+
+local FovDecalImage = Instance.new("ImageLabel")
+FovDecalImage.Name = "FovDecal"
+FovDecalImage.Size = UDim2.new(0, FOV_RADIUS * 2, 0, FOV_RADIUS * 2)
+FovDecalImage.AnchorPoint = Vector2.new(0.5, 0.5)
+FovDecalImage.BackgroundTransparency = 1
+FovDecalImage.ImageTransparency = fovDecalTransparency
+FovDecalImage.Visible = false
+FovDecalImage.ZIndex = 999999998
+FovDecalImage.Parent = FovDecalGui
+
+local function setFovDecalImage(assetId)
+    local cleanId = tostring(assetId):match("%d+")
+    if not cleanId then return end
+    
+    local success, objects = pcall(function()
+        return game:GetObjects("rbxassetid://" .. cleanId)
+    end)
+    
+    if success and objects and objects[1] and objects[1]:IsA("Decal") then
+        FovDecalImage.Image = objects[1].Texture
+    else
+        FovDecalImage.Image = "rbxthumb://type=Asset&id=" .. cleanId .. "&w=150&h=150"
+    end
+end
+
+setFovDecalImage(fovDecalId)
+
+-- ────────────────────────────────────────────
+-- SCREEN GUI & CORE CONTAINERS
+-- ────────────────────────────────────────────
+local ScreenGui = Instance.new("ScreenGui")
+ScreenGui.Name = "FACHub_Premium_v6"
+ScreenGui.ResetOnSpawn = false
+ScreenGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+ScreenGui.DisplayOrder = 999999999 
+ScreenGui.IgnoreGuiInset = true    
+if gethui then
+    ScreenGui.Parent = gethui()
+else
+    ScreenGui.Parent = game:GetService("CoreGui") or localPlayer:WaitForChild("PlayerGui")
+end
+
+local EXP_SIZE = UDim2.new(0, 520, 0, 360)
+local lastCustomPosition = UDim2.new(0.5, -260, 0.5, -180)
+
+local MainFrame = Instance.new("Frame")
+MainFrame.Size = EXP_SIZE
+MainFrame.Position = lastCustomPosition
+MainFrame.BackgroundTransparency = 1
+MainFrame.BorderSizePixel = 0
+MainFrame.Active = true
+MainFrame.ClipsDescendants = true 
+MainFrame.Visible = false 
+MainFrame.Parent = ScreenGui
+
+local FrameCorner = Instance.new("UICorner", MainFrame)
+FrameCorner.CornerRadius = UDim.new(0, 16)
+
+local GuiBackground = Instance.new("ImageLabel")
+GuiBackground.Name = "GuiBackground"
+GuiBackground.Size = UDim2.new(1, 0, 1, 0)
+GuiBackground.Position = UDim2.new(0, 0, 0, 0)
+GuiBackground.BackgroundTransparency = 1
+GuiBackground.Image = getAssetUrl(GUI_BACKGROUND_DECAL_ID)
+GuiBackground.ScaleType = Enum.ScaleType.Crop 
+GuiBackground.ImageColor3 = Color3.fromRGB(255, 255, 255)
+GuiBackground.ZIndex = 0 
+GuiBackground.Parent = MainFrame
+
+local GuiBGCorner = Instance.new("UICorner", GuiBackground)
+GuiBGCorner.CornerRadius = UDim.new(0, 16)
+
+local UIStroke = Instance.new("UIStroke", MainFrame)
+UIStroke.Thickness = 4.5
+UIStroke.Transparency = 0.1
+UIStroke.Color = Color3.fromRGB(80, 80, 100)
+UIStroke.ZIndex = 1
+
+local function centerAnchorSafe(button)
+    if button.Parent and not button.Parent:FindFirstChildOfClass("UIListLayout") then
+        if button.AnchorPoint == Vector2.new(0, 0) then
+            button.AnchorPoint = Vector2.new(0.5, 0.5)
+            button.Position = UDim2.new(
+                button.Position.X.Scale + (button.Size.X.Scale * 0.5),
+                button.Position.X.Offset + (button.Size.X.Offset * 0.5),
+                button.Position.Y.Scale + (button.Size.Y.Scale * 0.5),
+                button.Position.Y.Offset + (button.Size.Y.Offset * 0.5)
+            )
+        end
+    else
+        button.AnchorPoint = Vector2.new(0.5, 0.5)
+    end
+end
+
+local function applyGlossyStyle(button, isToggle)
+    button.AutoButtonColor = false 
+    centerAnchorSafe(button)
+    
+    local GlossGradient = Instance.new("UIGradient")
+    GlossGradient.Rotation = 90
+    GlossGradient.Color = ColorSequence.new({
+        ColorSequenceKeypoint.new(0, Color3.fromRGB(255, 255, 255)),
+        ColorSequenceKeypoint.new(0.4, Color3.fromRGB(215, 215, 230)),
+        ColorSequenceKeypoint.new(1, Color3.fromRGB(110, 110, 130))
+    })
+    GlossGradient.Parent = button
+
+    local BStroke = Instance.new("UIStroke", button)
+    BStroke.Thickness = 1.5
+    BStroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
+    BStroke.Color = Color3.fromRGB(255, 255, 255)
+    BStroke.Transparency = 0.8
+
+    local uiScale = button:FindFirstChildOfClass("UIScale") or Instance.new("UIScale", button)
+    uiScale.Scale = 1.0
+
+    button.MouseEnter:Connect(function()
+        playAudio(HOVER_SOUND_ID, 0.4)
+        if not menuVisible then return end
+        TweenService:Create(button, TweenInfo.new(0.2, Enum.EasingStyle.Quad), {
+            BackgroundTransparency = isToggle and button.BackgroundTransparency or 0.1
+        }):Play()
+        TweenService:Create(BStroke, TweenInfo.new(0.2), {Transparency = 0.4}):Play()
+        
+        TweenService:Create(uiScale, TweenInfo.new(0.4, Enum.EasingStyle.Elastic, Enum.EasingDirection.Out), {
+            Scale = 1.08
+        }):Play()
+    end)
+
+    button.MouseLeave:Connect(function()
+        if not menuVisible then return end
+        TweenService:Create(button, TweenInfo.new(0.2, Enum.EasingStyle.Quad), {
+            BackgroundTransparency = isToggle and button.BackgroundTransparency or 0.3
+        }):Play()
+        TweenService:Create(BStroke, TweenInfo.new(0.2), {Transparency = 0.8}):Play()
+        
+        TweenService:Create(uiScale, TweenInfo.new(0.35, Enum.EasingStyle.Back, Enum.EasingDirection.Out), {
+            Scale = 1.0
+        }):Play()
+    end)
+
+    button.MouseButton1Click:Connect(function()
+        playAudio(CLICK_SOUND_ID, 0.6)
+    end)
+end
+
+-- Forward declaration for scope
+local showMenu, hideMenu
+
+-- ────────────────────────────────────────────
+-- CINEMATIC INTRO
+-- ────────────────────────────────────────────
+local MAIN_DECAL_ID = "rbxthumb://type=Asset&id=77351600115405&w=420&h=420"
+local LEAF_DECAL_ID = "rbxthumb://type=Asset&id=127001039170559&w=420&h=420"
+local THEME_FONT    = Enum.Font.JosefinSans
+
+local TargetGui = ScreenGui
+
+local IntroContainer = Instance.new("Frame")
+IntroContainer.Size = UDim2.new(1, 0, 1, 0)
+IntroContainer.BackgroundColor3 = Color3.fromRGB(8, 4, 6)
+IntroContainer.BackgroundTransparency = 1
+IntroContainer.ZIndex = 1
+IntroContainer.Parent = TargetGui
+
+local Vignette = Instance.new("ImageLabel")
+Vignette.Size = UDim2.new(1, 0, 1, 0)
+Vignette.BackgroundTransparency = 1
+Vignette.Image = "rbxthumb://type=Asset&id=101359164842114&w=420&h=420"
+Vignette.ImageColor3 = Color3.fromRGB(120, 10, 25)
+Vignette.ImageTransparency = 1
+Vignette.ZIndex = 2
+Vignette.Parent = IntroContainer
+
+local Backlight = Instance.new("ImageLabel")
+Backlight.Size = UDim2.new(0, 0, 0, 0)
+Backlight.Position = UDim2.new(0.5, 0, 0.475, 0)
+Backlight.AnchorPoint = Vector2.new(0.5, 0.5)
+Backlight.BackgroundTransparency = 2
+Backlight.Image = "rbxthumb://type=Asset&id=72694923418135&w=420&h=420"
+Backlight.ImageColor3 = Color3.fromRGB(220, 30, 55)
+Backlight.ImageTransparency = 2
+Backlight.ZIndex = 3
+Backlight.Parent = IntroContainer
+
+local leavesActive = true
+task.spawn(function()
+    while leavesActive do
+        task.wait(0.08)
+        if not IntroContainer.Parent then break end
+
+        local leaf = Instance.new("ImageLabel")
+        leaf.Image = LEAF_DECAL_ID
+        leaf.BackgroundTransparency = 1
+        leaf.Size = UDim2.new(0, math.random(25, 45), 0, math.random(25, 45))
+        
+        local startX = math.random(-5, 105) / 100
+        leaf.Position = UDim2.new(startX, 0, -0.15, 0)
+        leaf.Rotation = math.random(0, 360)
+        leaf.ImageTransparency = 0
+        leaf.ZIndex = 10
+        leaf.Parent = IntroContainer
+
+        local fallDuration = math.random(25, 45) / 10
+        local endX = startX + (math.random(-25, 25) / 100)
+        local targetRotation = leaf.Rotation + math.random(180, 540)
+
+        local fallTween = TweenService:Create(leaf, TweenInfo.new(fallDuration, Enum.EasingStyle.Linear), {
+            Position = UDim2.new(endX, 0, 1.15, 0),
+            Rotation = targetRotation
+        })
+        fallTween:Play()
+
+        task.delay(fallDuration * 0.75, function()
+            if leaf and leaf.Parent then
+                TweenService:Create(leaf, TweenInfo.new(fallDuration * 0.25), {ImageTransparency = 1}):Play()
+            end
+        end)
+
+        fallTween.Completed:Connect(function()
+            leaf:Destroy()
+        end)
+    end
+end)
+
+local ImageHolder = Instance.new("Frame")
+ImageHolder.Size = UDim2.new(0, 0, 0, 0)
+ImageHolder.Position = UDim2.new(0.5, 0, 0.38, 0)
+ImageHolder.AnchorPoint = Vector2.new(0.5, 0.5)
+ImageHolder.BackgroundColor3 = Color3.fromRGB(15, 10, 12)
+ImageHolder.BackgroundTransparency = 1
+ImageHolder.ZIndex = 4
+ImageHolder.Parent = IntroContainer
+Instance.new("UICorner", ImageHolder).CornerRadius = UDim.new(1, 0)
+
+local HolderStroke = Instance.new("UIStroke", ImageHolder)
+HolderStroke.Thickness = 2.5
+HolderStroke.Color = Color3.fromRGB(255, 45, 75)
+HolderStroke.Transparency = 1
+
+local DecalImage = Instance.new("ImageLabel")
+DecalImage.Size = UDim2.new(1, 0, 1, 0)
+DecalImage.BackgroundTransparency = 1
+DecalImage.Image = MAIN_DECAL_ID
+DecalImage.ImageTransparency = 1
+DecalImage.ZIndex = 5
+DecalImage.Parent = ImageHolder
+Instance.new("UICorner", DecalImage).CornerRadius = UDim.new(1, 0)
+
+local KoreanTag = Instance.new("TextLabel")
+KoreanTag.Size = UDim2.new(0, 300, 0, 20)
+KoreanTag.Position = UDim2.new(0.5, 0, 0.53, 0)
+KoreanTag.AnchorPoint = Vector2.new(0.5, 0.5)
+KoreanTag.BackgroundTransparency = 1
+KoreanTag.Text = "시스템 실행  •  SYSTEM RUNNING"
+KoreanTag.TextColor3 = Color3.fromRGB(255, 70, 95)
+KoreanTag.TextSize = 12
+KoreanTag.Font = THEME_FONT
+KoreanTag.TextTransparency = 1
+KoreanTag.ZIndex = 5
+KoreanTag.Parent = IntroContainer
+
+local MainTitle = Instance.new("TextLabel")
+MainTitle.Size = UDim2.new(0, 600, 0, 50)
+MainTitle.Position = UDim2.new(0.5, 0, 0.59, 0)
+MainTitle.AnchorPoint = Vector2.new(0.5, 0.5)
+MainTitle.BackgroundTransparency = 1
+MainTitle.Text = "FACHUB"
+MainTitle.TextColor3 = Color3.fromRGB(255, 255, 255)
+MainTitle.TextSize = 14
+MainTitle.Font = THEME_FONT
+MainTitle.TextTransparency = 1
+MainTitle.ZIndex = 5
+MainTitle.Parent = IntroContainer
+
+local Subtitle = Instance.new("TextLabel")
+Subtitle.Size = UDim2.new(0, 500, 0, 20)
+Subtitle.Position = UDim2.new(0.5, 0, 0.65, 0)
+Subtitle.AnchorPoint = Vector2.new(0.5, 0.5)
+Subtitle.BackgroundTransparency = 1
+Subtitle.Text = "최고의 경험을 위해 준비됨"
+Subtitle.TextColor3 = Color3.fromRGB(180, 160, 170)
+Subtitle.TextSize = 11
+Subtitle.Font = THEME_FONT
+Subtitle.TextTransparency = 1
+Subtitle.ZIndex = 5
+Subtitle.Parent = IntroContainer
+
+local function runIntroSequence()
+    TweenService:Create(IntroContainer, TweenInfo.new(0.4), {BackgroundTransparency = 0.15}):Play()
+    TweenService:Create(Vignette, TweenInfo.new(0.5), {ImageTransparency = 0.2}):Play()
+    TweenService:Create(Backlight, TweenInfo.new(0.7, Enum.EasingStyle.Exponential), {
+        Size = UDim2.new(0, 420, 0, 420),
+        ImageTransparency = 0.3
+    }):Play()
+    task.wait(0.2)
+
+    ImageHolder.Rotation = -180
+    TweenService:Create(ImageHolder, TweenInfo.new(0.8, Enum.EasingStyle.Elastic, Enum.EasingDirection.Out), {
+        Size = UDim2.new(0, 120, 0, 120),
+        BackgroundTransparency = 0,
+        Rotation = 0
+    }):Play()
+    TweenService:Create(DecalImage, TweenInfo.new(0.4), {ImageTransparency = 0}):Play()
+    TweenService:Create(HolderStroke, TweenInfo.new(0.4), {Transparency = 0}):Play()
+    task.wait(0.2)
+
+    TweenService:Create(KoreanTag, TweenInfo.new(0.4), {TextTransparency = 0}):Play()
+    TweenService:Create(MainTitle, TweenInfo.new(0.7, Enum.EasingStyle.Back, Enum.EasingDirection.Out), {
+        TextTransparency = 0,
+        TextSize = 42
+    }):Play()
+    task.wait(0.15)
+
+    TweenService:Create(Subtitle, TweenInfo.new(0.4), {TextTransparency = 0}):Play()
+
+    task.spawn(function()
+        for _ = 1, 4 do
+            if not IntroContainer.Parent then break end
+            TweenService:Create(HolderStroke, TweenInfo.new(0.5), {Color = Color3.fromRGB(255, 120, 140)}):Play()
+            TweenService:Create(MainTitle, TweenInfo.new(0.5), {TextColor3 = Color3.fromRGB(255, 210, 225)}):Play()
+            task.wait(0.5)
+            TweenService:Create(HolderStroke, TweenInfo.new(0.5), {Color = Color3.fromRGB(220, 30, 60)}):Play()
+            TweenService:Create(MainTitle, TweenInfo.new(0.5), {TextColor3 = Color3.fromRGB(255, 255, 255)}):Play()
+            task.wait(0.5)
+        end
+    end)
+
+    task.wait(2)
+
+    leavesActive = false
+    local outroInfo = TweenInfo.new(0.6, Enum.EasingStyle.Exponential, Enum.EasingDirection.In)
+
+    TweenService:Create(ImageHolder, outroInfo, {Size = UDim2.new(0, 0, 0, 0), Rotation = 180}):Play()
+    TweenService:Create(MainTitle, outroInfo, {TextSize = 2, TextTransparency = 1}):Play()
+    TweenService:Create(KoreanTag, outroInfo, {TextTransparency = 1}):Play()
+    TweenService:Create(Subtitle, outroInfo, {TextTransparency = 1}):Play()
+    TweenService:Create(Backlight, outroInfo, {Size = UDim2.new(0, 0, 0, 0), ImageTransparency = 1}):Play()
+    TweenService:Create(IntroContainer, outroInfo, {BackgroundTransparency = 1}):Play()
+
+    task.wait(0.6)
+    IntroContainer:Destroy()
+    
+    if typeof(showMenu) == "function" then
+        pcall(showMenu)
+    end
+end
+
+-- ────────────────────────────────────────────
+-- TOGGLE MOBILE ICON / LOGO SYSTEM
+-- ────────────────────────────────────────────
+local MobileBtn = Instance.new("ImageButton")
+MobileBtn.Size = UDim2.new(0, 52, 0, 52)
+MobileBtn.Position = UDim2.new(0, 20, 0.4, 0)
+MobileBtn.BackgroundColor3 = Color3.fromRGB(15, 15, 20)
+MobileBtn.BackgroundTransparency = 0
+MobileBtn.BorderSizePixel = 0
+MobileBtn.ZIndex = 20
+MobileBtn.Visible = false
+MobileBtn.Parent = ScreenGui
+
+local BtnLabel = Instance.new("ImageLabel", MobileBtn)
+BtnLabel.Size = UDim2.new(1.15, 0, 1.15, 0)
+BtnLabel.Position = UDim2.new(0.15, -12, 0.15, -12)
+BtnLabel.BackgroundTransparency = 1
+BtnLabel.Image = getAssetUrl(MAIN_LOGO_DECAL_ID)  
+BtnLabel.ScaleType = Enum.ScaleType.Fit
+BtnLabel.ImageTransparency = 0
+BtnLabel.ZIndex = 21
+BtnLabel.Visible = true 
+
+local MBStroke = Instance.new("UIStroke", MobileBtn)
+MBStroke.Thickness = 2
+MBStroke.Color = Color3.fromRGB(100, 100, 120)
+
+Instance.new("UICorner", MobileBtn).CornerRadius = UDim.new(1, 0)
+local mobileScale = Instance.new("UIScale", MobileBtn)
+
+MobileBtn.MouseEnter:Connect(function()
+    playAudio(HOVER_SOUND_ID, 0.4)
+end)
+
+local mbDragging, mbMoved, mbDragStart, mbStartPos = false, false, nil, nil
+MobileBtn.InputBegan:Connect(function(input)
+    if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+        mbDragging = true
+        mbMoved = false
+        mbDragStart = input.Position
+        mbStartPos = MobileBtn.Position
+    end
+end)
+UserInputService.InputChanged:Connect(function(input)
+    if mbDragging and (input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch) then
+        local delta = input.Position - mbDragStart
+        if delta.Magnitude > 4 then mbMoved = true end
+        MobileBtn.Position = UDim2.new(mbStartPos.X.Scale, mbStartPos.X.Offset + delta.X, mbStartPos.Y.Scale, mbStartPos.Y.Offset + delta.Y)
+    end
+end)
+UserInputService.InputEnded:Connect(function(input)
+    if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+        mbDragging = false
+    end
+end)
+
+-- ────────────────────────────────────────────
+-- SIDEBAR & NAVIGATION PANELS
+-- ────────────────────────────────────────────
+local Sidebar = Instance.new("Frame", MainFrame)
+Sidebar.Size = UDim2.new(0, 140, 1, 0)
+Sidebar.Position = UDim2.new(0, 0, 0, 0)
+Sidebar.BackgroundTransparency = 1 
+Sidebar.BorderSizePixel = 0
+Sidebar.ZIndex = 2
+
+local SideCorner = Instance.new("UICorner", Sidebar)
+SideCorner.CornerRadius = UDim.new(0, 0) 
+
+local SidebarPatch = Instance.new("Frame", Sidebar)
+SidebarPatch.Size = UDim2.new(0, 15, 1, 0)
+SidebarPatch.Position = UDim2.new(1, -15, 0, 0)
+SidebarPatch.BackgroundTransparency = 1
+SidebarPatch.BorderSizePixel = 0
+SidebarPatch.ZIndex = 2
+
+local Title = Instance.new("TextLabel", Sidebar)
+Title.Size = UDim2.new(1, 0, 0, 50)
+Title.BackgroundTransparency = 1
+Title.Text = "FACHUB v6"
+Title.TextColor3 = Color3.fromRGB(255, 255, 255)
+Title.TextSize = 16
+Title.Font = Enum.Font.JosefinSans
+Title.ZIndex = 3
+
+local UserCard = Instance.new("Frame", Sidebar)
+UserCard.Size = UDim2.new(1, 0, 0, 50)
+UserCard.Position = UDim2.new(0, 0, 1, -55)
+UserCard.BackgroundTransparency = 1
+UserCard.ZIndex = 3
+
+local UserAvatarImage = Instance.new("ImageLabel", UserCard)
+UserAvatarImage.Size = UDim2.new(0, 34, 0, 34)
+UserAvatarImage.Position = UDim2.new(0, 12, 0.5, -17)
+UserAvatarImage.BackgroundColor3 = Color3.fromRGB(20, 20, 25)
+UserAvatarImage.BackgroundTransparency = 0.4
+UserAvatarImage.BorderSizePixel = 0
+UserAvatarImage.Image = "rbxthumb://type=AvatarHeadShot&id=" .. localPlayer.UserId .. "&w=150&h=150"
+UserAvatarImage.ZIndex = 3
+Instance.new("UICorner", UserAvatarImage).CornerRadius = UDim.new(1, 0)
+
+local UserNameLabel = Instance.new("TextLabel", UserCard)
+UserNameLabel.Size = UDim2.new(1, -56, 0, 16)
+UserNameLabel.Position = UDim2.new(0, 52, 0, 8)
+UserNameLabel.BackgroundTransparency = 1
+UserNameLabel.Text = localPlayer.DisplayName
+UserNameLabel.TextColor3 = Color3.fromRGB(255, 255, 255)
+UserNameLabel.TextSize = 12
+UserNameLabel.Font = Enum.Font.JosefinSans
+UserNameLabel.TextXAlignment = Enum.TextXAlignment.Left
+UserNameLabel.ZIndex = 3
+
+local UserIDLabel = Instance.new("TextLabel", UserCard)
+UserIDLabel.Size = UDim2.new(1, -56, 0, 14)
+UserIDLabel.Position = UDim2.new(0, 52, 0, 24)
+UserIDLabel.BackgroundTransparency = 1
+UserIDLabel.Text = "ID: " .. localPlayer.UserId
+UserIDLabel.TextColor3 = Color3.fromRGB(150, 150, 160)
+UserIDLabel.TextSize = 10
+UserIDLabel.Font = Enum.Font.JosefinSans
+UserIDLabel.TextXAlignment = Enum.TextXAlignment.Left
+UserIDLabel.ZIndex = 3
+UserIDLabel:SetAttribute("IsSubText", true)
+
+local allLabels = {UserNameLabel, UserIDLabel, Title}
+local allFrames = {}
+local allInputs = {}
+local allButtons = {}
+
+local TabContainer = Instance.new("Frame", Sidebar)
+TabContainer.Size = UDim2.new(1, 0, 1, -115) 
+TabContainer.Position = UDim2.new(0, 0, 0, 50)
+TabContainer.BackgroundTransparency = 1
+TabContainer.ZIndex = 3
+
+local TabListLayout = Instance.new("UIListLayout", TabContainer)
+TabListLayout.SortOrder = Enum.SortOrder.LayoutOrder
+TabListLayout.Padding = UDim.new(0, 4)
+TabListLayout.HorizontalAlignment = Enum.HorizontalAlignment.Center
+
+local ContentContainer = Instance.new("Frame", MainFrame)
+ContentContainer.Size = UDim2.new(1, -155, 1, -50)
+ContentContainer.Position = UDim2.new(0, 148, 0, 48)
+ContentContainer.BackgroundTransparency = 1
+ContentContainer.ZIndex = 2
+
+local Topbar = Instance.new("Frame", MainFrame)
+Topbar.Size = UDim2.new(1, -140, 0, 45)
+Topbar.Position = UDim2.new(0, 140, 0, 0)
+Topbar.BackgroundTransparency = 1
+Topbar.ZIndex = 2
+Topbar.Active = true
+
+local MinBtn = Instance.new("TextButton", Topbar)
+MinBtn.Size = UDim2.new(0, 28, 0, 28)
+MinBtn.Position = UDim2.new(1, -68, 0, 10)
+MinBtn.BackgroundColor3 = Color3.fromRGB(255, 255, 255)
+MinBtn.BackgroundTransparency = 0.85
+MinBtn.Text = "─"
+MinBtn.TextColor3 = Color3.fromRGB(200, 200, 200)
+MinBtn.TextSize = 12
+MinBtn.Font = Enum.Font.JosefinSans
+MinBtn.ZIndex = 4
+Instance.new("UICorner", MinBtn).CornerRadius = UDim.new(0, 6)
+applyGlossyStyle(MinBtn, false)
+
+local CloseBtn = Instance.new("TextButton", Topbar)
+CloseBtn.Size = UDim2.new(0, 28, 0, 28)
+CloseBtn.Position = UDim2.new(1, -34, 0, 10)
+CloseBtn.BackgroundColor3 = Color3.fromRGB(255, 100, 100)
+CloseBtn.BackgroundTransparency = 0.7
+CloseBtn.Text = "X"
+CloseBtn.TextColor3 = Color3.fromRGB(255, 80, 80)
+CloseBtn.TextSize = 12
+CloseBtn.Font = Enum.Font.JosefinSans
+CloseBtn.ZIndex = 4
+Instance.new("UICorner", CloseBtn).CornerRadius = UDim.new(0, 6)
+applyGlossyStyle(CloseBtn, false)
+
+-- ────────────────────────────────────────────
+-- THEME SYSTEM CONFIGURATION
+-- ────────────────────────────────────────────
+local ThemeConfig = {
+    OLED = {
+        FrameBG = Color3.fromRGB(0, 0, 0),
+        FrameTrans = 0.55,
+        InputBG = Color3.fromRGB(0, 0, 0),
+        InputTrans = 0.8,
+        Text = Color3.fromRGB(255, 255, 255),
+        SubText = Color3.fromRGB(200, 200, 200),
+        ButtonBG = Color3.fromRGB(0, 0, 0),
+        ButtonTrans = 0.5,
+        TabActive = Color3.fromRGB(255, 255, 255),
+        TabActiveTrans = 0.85,
+        TabInactive = Color3.fromRGB(0, 0, 0),
+        TabInactiveTrans = 0.7,
+        TabActiveText = Color3.fromRGB(255, 255, 255)
+    },
+    Dark = {
+        FrameBG = Color3.fromRGB(20, 22, 26),
+        FrameTrans = 0.6,
+        InputBG = Color3.fromRGB(15, 15, 18),
+        InputTrans = 0.85,
+        Text = Color3.fromRGB(240, 240, 245),
+        SubText = Color3.fromRGB(160, 165, 175),
+        ButtonBG = Color3.fromRGB(25, 25, 30),
+        ButtonTrans = 0.6,
+        TabActive = Color3.fromRGB(255, 255, 255),
+        TabActiveTrans = 0.85,
+        TabInactive = Color3.fromRGB(0, 0, 0),
+        TabInactiveTrans = 0.7,
+        TabActiveText = Color3.fromRGB(0, 0, 0)
+    },
+    Light = {
+        FrameBG = Color3.fromRGB(255, 255, 255),
+        FrameTrans = 0.7,
+        InputBG = Color3.fromRGB(240, 242, 245),
+        InputTrans = 0.5,
+        Text = Color3.fromRGB(0, 0, 0),
+        SubText = Color3.fromRGB(70, 70, 75),
+        ButtonBG = Color3.fromRGB(230, 230, 235),
+        ButtonTrans = 0.4,
+        TabActive = Color3.fromRGB(0, 0, 0),
+        TabActiveTrans = 0.8,
+        TabInactive = Color3.fromRGB(255, 255, 255),
+        TabInactiveTrans = 0.6,
+        TabActiveText = Color3.fromRGB(255, 255, 255)
+    }
+}
+
+function applyTheme(themeName)
+    currentTheme = themeName
+    local colors = ThemeConfig[themeName]
+    if not colors then return end
+    
+    local tInfo = TweenInfo.new(0.35, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
+    
+    for _, lbl in ipairs(allLabels) do
+        if lbl:GetAttribute("IsSubText") then
+            TweenService:Create(lbl, tInfo, {TextColor3 = colors.SubText}):Play()
+        else
+            TweenService:Create(lbl, tInfo, {TextColor3 = colors.Text}):Play()
+        end
+    end
+    
+    for _, f in ipairs(allFrames) do
+        TweenService:Create(f, tInfo, {BackgroundColor3 = colors.FrameBG, BackgroundTransparency = colors.FrameTrans}):Play()
+    end
+    
+    for _, input in ipairs(allInputs) do
+        TweenService:Create(input, tInfo, {BackgroundColor3 = colors.InputBG, BackgroundTransparency = colors.InputTrans, TextColor3 = colors.Text}):Play()
+    end
+    
+    for _, b in ipairs(allButtons) do
+        if not b:GetAttribute("IsTab") then
+            TweenService:Create(b, tInfo, {BackgroundColor3 = colors.ButtonBG, BackgroundTransparency = colors.ButtonTrans, TextColor3 = colors.Text}):Play()
+        else
+            local isCurrent = (b.Text == currentTab)
+            TweenService:Create(b, tInfo, {
+                BackgroundColor3 = isCurrent and colors.TabActive or colors.TabInactive,
+                BackgroundTransparency = isCurrent and colors.TabActiveTrans or colors.TabInactiveTrans,
+                TextColor3 = isCurrent and colors.TabActiveText or colors.SubText
+            }):Play()
+        end
+    end
+end
+-- ────────────────────────────────────────────
+-- SIMPLE DIRECT SHOW / HIDE ANIMATIONS
+-- ────────────────────────────────────────────
+function showMenu()
+    if animating then return end
+    animating = true
+    menuVisible = false
+
+    local duration = 0.65
+    local sidebarWidth = Sidebar.Size.X.Offset
+    local topbarHeight = Topbar.Size.Y.Offset
+
+    local animInfo = TweenInfo.new(duration, Enum.EasingStyle.Exponential, Enum.EasingDirection.Out)
+    local fadeInfo = TweenInfo.new(duration * 0.4, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
+
+    -- Capture exact resting position and size of the 2nd GUI Logo
+    local sourcePos = MobileBtn.Position
+    local sourceSize = MobileBtn.Size
+
+    -- Target center position of open GUI frame
+    local openCenterX = lastCustomPosition.X.Offset + (EXP_SIZE.X.Offset * 0.5)
+    local openCenterY = lastCustomPosition.Y.Offset + (EXP_SIZE.Y.Offset * 0.5)
+
+    local targetLogoHeight = EXP_SIZE.Y.Offset * 0.65
+    local targetLogoWidth = targetLogoHeight
+
+    -- Calculate top-left target position for logo overlay to prevent downward shift
+    local targetLogoPos = UDim2.new(
+        lastCustomPosition.X.Scale, openCenterX - (targetLogoWidth * 0.5),
+        lastCustomPosition.Y.Scale, openCenterY - (targetLogoHeight * 0.5)
+    )
+
+    -- 1. Create First GUI Logo overlay starting EXACTLY over MobileBtn
+    local FirstGuiLogo = Instance.new("ImageLabel")
+    FirstGuiLogo.Name = "FirstGuiIconOverlay"
+    FirstGuiLogo.AnchorPoint = Vector2.new(0, 0)
+    FirstGuiLogo.Size = sourceSize
+    FirstGuiLogo.Position = sourcePos
+    FirstGuiLogo.BackgroundTransparency = 1
+    FirstGuiLogo.Image = getAssetUrl(MAIN_LOGO_DECAL_ID)
+    FirstGuiLogo.ZIndex = 1000
+    FirstGuiLogo.Parent = ScreenGui
+    Instance.new("UICorner", FirstGuiLogo).CornerRadius = UDim.new(1, 0)
+
+    -- Hide launcher button instantly
+    MobileBtn.Visible = false
+    BtnLabel.Visible = false
+
+    -- Set initial collapsed state
+    MainFrame.Position = sourcePos
+    MainFrame.Size = sourceSize
+    GuiBackground.ImageTransparency = 1 
+    UIStroke.Transparency = 1
+    FrameCorner.CornerRadius = UDim.new(0, 52)
+    GuiBGCorner.CornerRadius = UDim.new(0, 52)
+
+    Sidebar.Position = UDim2.new(0, -sidebarWidth - 20, 0, 0)
+    Topbar.Position = UDim2.new(0, sidebarWidth, 0, -topbarHeight - 20)
+    ContentContainer.Position = UDim2.new(0, sidebarWidth + 8, 0, EXP_SIZE.Y.Offset + 30)
+
+    Sidebar.Visible = true
+    Topbar.Visible = true
+    ContentContainer.Visible = true
+    MainFrame.Visible = true
+
+    -- 2. Parallel Expansion
+    TweenService:Create(MainFrame, animInfo, {
+        Position = lastCustomPosition,
+        Size = EXP_SIZE
+    }):Play()
+    TweenService:Create(FrameCorner, animInfo, {CornerRadius = UDim.new(0, 16)}):Play()
+    TweenService:Create(GuiBGCorner, animInfo, {CornerRadius = UDim.new(0, 16)}):Play()
+    TweenService:Create(GuiBackground, fadeInfo, {ImageTransparency = 0}):Play()
+    TweenService:Create(UIStroke, fadeInfo, {Transparency = 0.1}):Play()
+
+    TweenService:Create(Sidebar, animInfo, {Position = UDim2.new(0, 0, 0, 0)}):Play()
+    TweenService:Create(Topbar, animInfo, {Position = UDim2.new(0, sidebarWidth, 0, 0)}):Play()
+    TweenService:Create(ContentContainer, animInfo, {Position = UDim2.new(0, sidebarWidth + 8, 0, topbarHeight + 3)}):Play()
+
+    -- First GUI Logo expands from launcher icon to center of opening GUI
+    TweenService:Create(FirstGuiLogo, animInfo, {
+        Position = targetLogoPos,
+        Size = UDim2.new(0, targetLogoWidth, 0, targetLogoHeight)
+    }):Play()
+    TweenService:Create(FirstGuiLogo, fadeInfo, {ImageTransparency = 1}):Play()
+
+    task.delay(duration, function()
+        FirstGuiLogo:Destroy()
+        menuVisible = true
+        animating = false
+        applyTheme(currentTheme)
+    end)
+end
+
+function hideMenu()
+    if animating then return end
+    animating = true
+    menuVisible = false
+    
+    local duration = 0.65
+    local bounceDuration = 0.35
+    local sidebarWidth = Sidebar.Size.X.Offset
+    local topbarHeight = Topbar.Size.Y.Offset
+    
+    local animInfo = TweenInfo.new(duration, Enum.EasingStyle.Exponential, Enum.EasingDirection.Out)
+    local fadeInfo = TweenInfo.new(duration * 0.4, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
+    local bounceInfo = TweenInfo.new(bounceDuration, Enum.EasingStyle.Back, Enum.EasingDirection.Out)
+
+    -- Destination bounds for 2nd GUI Logo
+    local targetPos = MobileBtn.Position
+    local targetSize = MobileBtn.Size
+
+    -- Ensure MobileBtn uses consistent top-left anchor point to avoid vertical drift
+    MobileBtn.AnchorPoint = Vector2.new(0, 0)
+    MobileBtn.Position = targetPos
+    MobileBtn.Visible = false
+    BtnLabel.Visible = false
+
+    -- Center starting position inside current open GUI frame
+    local startHeight = MainFrame.Size.Y.Offset * 0.65
+    local startWidth = startHeight
+    local startLeft = MainFrame.Position.X.Offset + ((MainFrame.Size.X.Offset - startWidth) * 0.5)
+    local startTop = MainFrame.Position.Y.Offset + ((MainFrame.Size.Y.Offset - startHeight) * 0.5)
+
+    -- Create First GUI Logo overlay centered inside open GUI
+    local FirstGuiLogo = Instance.new("ImageLabel")
+    FirstGuiLogo.Name = "FirstGuiIconOverlay"
+    FirstGuiLogo.AnchorPoint = Vector2.new(0, 0)
+    FirstGuiLogo.Size = UDim2.new(0, startWidth, 0, startHeight)
+    FirstGuiLogo.Position = UDim2.new(MainFrame.Position.X.Scale, startLeft, MainFrame.Position.Y.Scale, startTop)
+    FirstGuiLogo.BackgroundTransparency = 1
+    FirstGuiLogo.Image = getAssetUrl(MAIN_LOGO_DECAL_ID)
+    FirstGuiLogo.ZIndex = 1000
+    FirstGuiLogo.Parent = ScreenGui
+    Instance.new("UICorner", FirstGuiLogo).CornerRadius = UDim.new(1, 0)
+
+    -- Retract interior panels
+    TweenService:Create(Sidebar, animInfo, {Position = UDim2.new(0, -sidebarWidth - 20, 0, 0)}):Play()
+    TweenService:Create(Topbar, animInfo, {Position = UDim2.new(0, sidebarWidth, 0, -topbarHeight - 20)}):Play()
+    TweenService:Create(ContentContainer, animInfo, {Position = UDim2.new(0, sidebarWidth + 8, 0, EXP_SIZE.Y.Offset + 30)}):Play()
+    TweenService:Create(GuiBackground, fadeInfo, {ImageTransparency = 1}):Play()
+    TweenService:Create(UIStroke, fadeInfo, {Transparency = 1}):Play()
+
+    -- Collapse MainFrame directly to launcher button position
+    TweenService:Create(MainFrame, animInfo, {
+        Position = targetPos,
+        Size = targetSize
+    }):Play()
+    TweenService:Create(FrameCorner, animInfo, {CornerRadius = UDim.new(0, 52)}):Play()
+    TweenService:Create(GuiBGCorner, animInfo, {CornerRadius = UDim.new(0, 52)}):Play()
+
+    -- First GUI Logo glides straight to the launcher button position without dropping down
+    TweenService:Create(FirstGuiLogo, animInfo, {
+        Position = targetPos,
+        Size = targetSize
+    }):Play()
+
+    -- Seamless handoff with centered pop bounce
+    task.delay(duration, function()
+        MobileBtn.Visible = true
+        BtnLabel.Visible = true
+        MobileBtn.BackgroundTransparency = 0
+        BtnLabel.ImageTransparency = 0
+        mobileScale.Scale = 0.75
+
+        FirstGuiLogo:Destroy()
+        Sidebar.Visible = false
+        ContentContainer.Visible = false
+        Topbar.Visible = false
+        MainFrame.Visible = false
+
+        -- Bounce scale from center without altering frame position
+        TweenService:Create(mobileScale, bounceInfo, {Scale = 1.0}):Play()
+
+        task.delay(bounceDuration, function()
+            animating = false
+        end)
+    end)
+end
+
+function hideMenu()
+    if animating then return end
+    animating = true
+    menuVisible = false
+    
+    local duration = 0.65
+    local bounceDuration = 0.35
+    local sidebarWidth = Sidebar.Size.X.Offset
+    local topbarHeight = Topbar.Size.Y.Offset
+    
+    local animInfo = TweenInfo.new(duration, Enum.EasingStyle.Exponential, Enum.EasingDirection.Out)
+    local fadeInfo = TweenInfo.new(duration * 0.4, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
+    local bounceInfo = TweenInfo.new(bounceDuration, Enum.EasingStyle.Back, Enum.EasingDirection.Out)
+
+    -- Destination bounds for 2nd GUI Logo
+    local targetPos = MobileBtn.Position
+    local targetSize = MobileBtn.Size
+
+    -- Ensure MobileBtn uses consistent top-left anchor point to avoid vertical drift
+    MobileBtn.AnchorPoint = Vector2.new(0, 0)
+    MobileBtn.Position = targetPos
+    MobileBtn.Visible = false
+    BtnLabel.Visible = false
+
+    -- Center starting position inside current open GUI frame
+    local startHeight = MainFrame.Size.Y.Offset * 0.65
+    local startWidth = startHeight
+    local startLeft = MainFrame.Position.X.Offset + ((MainFrame.Size.X.Offset - startWidth) * 0.5)
+    local startTop = MainFrame.Position.Y.Offset + ((MainFrame.Size.Y.Offset - startHeight) * 0.5)
+
+    -- Create First GUI Logo overlay centered inside open GUI
+    local FirstGuiLogo = Instance.new("ImageLabel")
+    FirstGuiLogo.Name = "FirstGuiIconOverlay"
+    FirstGuiLogo.AnchorPoint = Vector2.new(0, 0)
+    FirstGuiLogo.Size = UDim2.new(0, startWidth, 0, startHeight)
+    FirstGuiLogo.Position = UDim2.new(MainFrame.Position.X.Scale, startLeft, MainFrame.Position.Y.Scale, startTop)
+    FirstGuiLogo.BackgroundTransparency = 1
+    FirstGuiLogo.Image = getAssetUrl(MAIN_LOGO_DECAL_ID)
+    FirstGuiLogo.ZIndex = 1000
+    FirstGuiLogo.Parent = ScreenGui
+    Instance.new("UICorner", FirstGuiLogo).CornerRadius = UDim.new(1, 0)
+
+    -- Retract interior panels
+    TweenService:Create(Sidebar, animInfo, {Position = UDim2.new(0, -sidebarWidth - 20, 0, 0)}):Play()
+    TweenService:Create(Topbar, animInfo, {Position = UDim2.new(0, sidebarWidth, 0, -topbarHeight - 20)}):Play()
+    TweenService:Create(ContentContainer, animInfo, {Position = UDim2.new(0, sidebarWidth + 8, 0, EXP_SIZE.Y.Offset + 30)}):Play()
+    TweenService:Create(GuiBackground, fadeInfo, {ImageTransparency = 1}):Play()
+    TweenService:Create(UIStroke, fadeInfo, {Transparency = 1}):Play()
+
+    -- Collapse MainFrame directly to launcher button position
+    TweenService:Create(MainFrame, animInfo, {
+        Position = targetPos,
+        Size = targetSize
+    }):Play()
+    TweenService:Create(FrameCorner, animInfo, {CornerRadius = UDim.new(0, 52)}):Play()
+    TweenService:Create(GuiBGCorner, animInfo, {CornerRadius = UDim.new(0, 52)}):Play()
+
+    -- First GUI Logo glides straight to the launcher button position without dropping down
+    TweenService:Create(FirstGuiLogo, animInfo, {
+        Position = targetPos,
+        Size = targetSize
+    }):Play()
+
+    -- Seamless handoff with centered pop bounce
+    task.delay(duration, function()
+        MobileBtn.Visible = true
+        BtnLabel.Visible = true
+        MobileBtn.BackgroundTransparency = 0
+        BtnLabel.ImageTransparency = 0
+        mobileScale.Scale = 0.75
+
+        FirstGuiLogo:Destroy()
+        Sidebar.Visible = false
+        ContentContainer.Visible = false
+        Topbar.Visible = false
+        MainFrame.Visible = false
+
+        -- Bounce scale from center without altering frame position
+        TweenService:Create(mobileScale, bounceInfo, {Scale = 1.0}):Play()
+
+        task.delay(bounceDuration, function()
+            animating = false
+        end)
+    end)
+end
+
+local function toggleMenu()
+    if menuVisible then hideMenu() else showMenu() end
+end
+
+MinBtn.MouseButton1Click:Connect(hideMenu)
+MobileBtn.MouseButton1Click:Connect(function() if not mbMoved then playAudio(CLICK_SOUND_ID, 0.6); toggleMenu() end end)
+UserInputService.InputBegan:Connect(function(input, p) if not p and input.KeyCode == Enum.KeyCode.Home then toggleMenu() end end)
+
+-- ────────────────────────────────────────────
+-- DIRECT CURSOR DRAG ENGINE
+-- ────────────────────────────────────────────
+
+local dragActive = false
+local dragStart = Vector3.zero
+local startPos = UDim2.new(0, 0, 0, 0)
+
+Topbar.InputBegan:Connect(function(input)
+    if (input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch) and menuVisible then
+        dragActive = true
+        dragStart = input.Position
+        startPos = MainFrame.Position
+    end
+end)
+
+UserInputService.InputChanged:Connect(function(input)
+    if dragActive and (input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch) then
+        local delta = input.Position - dragStart
+        MainFrame.Position = UDim2.new(
+            startPos.X.Scale,
+            startPos.X.Offset + delta.X,
+            startPos.Y.Scale,
+            startPos.Y.Offset + delta.Y
+        )
+        if menuVisible then
+            lastCustomPosition = MainFrame.Position
+        end
+    end
+end)
+
+UserInputService.InputEnded:Connect(function(input)
+    if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+        dragActive = false
+    end
+end)
+
+-- RESIZABLE INTERFACE ENGINE
+local ResizeHandle = Instance.new("ImageButton")
+ResizeHandle.Name = "ResizeHandle"
+ResizeHandle.Size = UDim2.new(0, 16, 0, 16)
+ResizeHandle.Position = UDim2.new(1, -16, 1, -16)
+ResizeHandle.BackgroundTransparency = 1
+ResizeHandle.Image = "rbxassetid://6031093158" 
+ResizeHandle.ImageColor3 = Color3.fromRGB(150, 150, 160)
+ResizeHandle.ZIndex = 10
+ResizeHandle.Parent = MainFrame
+
+local sizing, sizeStart, sizeStartPos = false, nil, nil
+ResizeHandle.InputBegan:Connect(function(input)
+    if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+        sizing = true
+        sizeStart = input.Position
+        sizeStartPos = MainFrame.Size
+    end
+end)
+
+UserInputService.InputChanged:Connect(function(input)
+    if sizing and (input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch) then
+        local delta = input.Position - sizeStart
+        local newWidth = math.clamp(sizeStartPos.X.Offset + delta.X, 360, 1000)
+        local newHeight = math.clamp(sizeStartPos.Y.Offset + delta.Y, 260, 800)
+        EXP_SIZE = UDim2.new(0, newWidth, 0, newHeight)
+        MainFrame.Size = EXP_SIZE
+    end
+end)
+
+UserInputService.InputEnded:Connect(function(input)
+    if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+        sizing = false
+    end
+end)
+
+CloseBtn.MouseButton1Click:Connect(function()
+    fovCircle:Destroy()
+    FovDecalGui:Destroy()
+    CursorGui:Destroy()
+    UserInputService.MouseIconEnabled = true
+    if Enum.OverrideMouseIconBehavior then
+        UserInputService.OverrideMouseIconBehavior = Enum.OverrideMouseIconBehavior.None
+    end
+    ScreenGui:Destroy()
+end)
+
+-- ────────────────────────────────────────────
+-- COMPONENT FACTORIES (UI Construction Kit)
+-- ────────────────────────────────────────────
+local tabsList = {"Combat", "Movement", "Visuals", "Settings"}
+local panels = {}
+
+for _, name in ipairs(tabsList) do
+    local pf = Instance.new("ScrollingFrame")
+    pf.Size = UDim2.new(1, 0, 1, 0)
+    pf.BackgroundTransparency = 1
+    pf.Visible = (name == currentTab)
+    pf.ScrollBarThickness = 4
+    pf.ScrollBarImageColor3 = Color3.fromRGB(240, 240, 245)
+    pf.CanvasSize = UDim2.new(0, 0, 0, 0)
+    pf.AutomaticCanvasSize = Enum.AutomaticSize.Y
+    pf.ZIndex = 3
+    pf.Parent = ContentContainer
+    
+    local layout = Instance.new("UIListLayout", pf)
+    layout.SortOrder = Enum.SortOrder.LayoutOrder
+    layout.Padding = UDim.new(0, 6)
+    layout.HorizontalAlignment = Enum.HorizontalAlignment.Center 
+    
+    local pad = Instance.new("UIPadding", pf)
+    pad.PaddingTop = UDim.new(0, 4)
+    pad.PaddingBottom = UDim.new(0, 10)
+    
+    panels[name] = pf
+end
+
+local function createTabButton(name)
+    local btn = Instance.new("TextButton", TabContainer)
+    btn.Size = UDim2.new(0.88, 0, 0, 36)
+    btn.BackgroundColor3 = Color3.fromRGB(0, 0, 0)
+    btn.BackgroundTransparency = 0.7
+    btn.Text = name
+    btn.TextColor3 = Color3.fromRGB(150, 150, 160)
+    btn.TextSize = 13
+    btn.Font = Enum.Font.JosefinSans
+    btn:SetAttribute("IsTab", true)
+    btn.ZIndex = 4
+    Instance.new("UICorner", btn).CornerRadius = UDim.new(0, 12)
+    table.insert(allButtons, btn)
+    applyGlossyStyle(btn, true)
+    
+    btn.MouseButton1Click:Connect(function()
+        if not menuVisible then return end
+        currentTab = name
+        for tName, panel in pairs(panels) do
+            panel.Visible = (tName == currentTab)
+        end
+        
+        local colors = ThemeConfig[currentTheme]
+        for _, otherBtn in ipairs(TabContainer:GetChildren()) do
+            if otherBtn:IsA("TextButton") then
+                local isCurrent = (otherBtn.Text == currentTab)
+                TweenService:Create(otherBtn, TweenInfo.new(0.4, Enum.EasingStyle.Exponential, Enum.EasingDirection.Out), {
+                    BackgroundColor3 = isCurrent and colors.TabActive or colors.TabInactive,
+                    BackgroundTransparency = isCurrent and colors.TabActiveTrans or colors.TabInactiveTrans,
+                    TextColor3 = isCurrent and colors.TabActiveText or colors.SubText
+                }):Play()
+            end
+        end
+    end)
+end
+for _, name in ipairs(tabsList) do createTabButton(name) end
+
+local function addToggle(tabName, text, default, callback)
+    local p = panels[tabName]
+    local frame = Instance.new("Frame", p)
+    frame.Size = UDim2.new(0.96, 0, 0, 42)
+    frame.BorderSizePixel = 0
+    frame.ZIndex = 3
+    Instance.new("UICorner", frame).CornerRadius = UDim.new(0, 14)
+    table.insert(allFrames, frame)
+    
+    local uiScale = Instance.new("UIScale", frame)
+    uiScale.Scale = 1.0
+
+    frame.MouseEnter:Connect(function()
+        playAudio(HOVER_SOUND_ID, 0.3)
+        TweenService:Create(uiScale, TweenInfo.new(0.4, Enum.EasingStyle.Exponential, Enum.EasingDirection.Out), {Scale = 1.02}):Play()
+    end)
+    frame.MouseLeave:Connect(function()
+        TweenService:Create(uiScale, TweenInfo.new(0.3, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {Scale = 1.0}):Play()
+    end)
+
+    local lbl = Instance.new("TextLabel", frame)
+    lbl.Size = UDim2.new(0.7, 0, 1, 0)
+    lbl.Position = UDim2.new(0, 16, 0, 0)
+    lbl.BackgroundTransparency = 1
+    lbl.Text = text
+    lbl.TextColor3 = Color3.fromRGB(220, 220, 225)
+    lbl.TextSize = 13
+    lbl.Font = Enum.Font.JosefinSans
+    lbl.TextXAlignment = Enum.TextXAlignment.Left
+    lbl.ZIndex = 4
+    table.insert(allLabels, lbl)
+    
+    local tBtn = Instance.new("TextButton", frame)
+    tBtn.Size = UDim2.new(0, 48, 0, 26)
+    tBtn.Position = UDim2.new(1, -64, 0.5, -13)
+    tBtn.BackgroundColor3 = default and Color3.fromRGB(52, 199, 89) or Color3.fromRGB(50, 50, 50)
+    tBtn.Text = ""
+    tBtn.ZIndex = 4
+    Instance.new("UICorner", tBtn).CornerRadius = UDim.new(1, 0)
+    
+    local indicator = Instance.new("Frame", tBtn)
+    indicator.Size = UDim2.new(0, 22, 0, 22)
+    indicator.Position = default and UDim2.new(1, -24, 0.5, -11) or UDim2.new(0, 2, 0.5, -11)
+    indicator.BackgroundColor3 = Color3.fromRGB(255, 255, 255)
+    indicator.ZIndex = 5
+    Instance.new("UICorner", indicator).CornerRadius = UDim.new(1, 0)
+
+    local state = default
+    tBtn.MouseButton1Click:Connect(function()
+        playAudio(CLICK_SOUND_ID, 0.6)
+        if not menuVisible then return end
+        state = not state
+        
+        local spring = TweenInfo.new(0.5, Enum.EasingStyle.Exponential, Enum.EasingDirection.Out)
+        TweenService:Create(tBtn, spring, {
+            BackgroundColor3 = state and Color3.fromRGB(52, 199, 89) or Color3.fromRGB(50, 50, 50)
+        }):Play()
+        TweenService:Create(indicator, spring, {
+            Position = state and UDim2.new(1, -24, 0.5, -11) or UDim2.new(0, 2, 0.5, -11)
+        }):Play()
+        
+        callback(state)
+    end)
+    return frame
+end
+
+local function addTextBox(tabName, labelText, defaultText, callback)
+    local p = panels[tabName]
+    local frame = Instance.new("Frame", p)
+    frame.Size = UDim2.new(0.96, 0, 0, 38)
+    frame.BorderSizePixel = 0
+    frame.ZIndex = 3
+    Instance.new("UICorner", frame).CornerRadius = UDim.new(0, 6)
+    table.insert(allFrames, frame)
+    
+    local uiScale = Instance.new("UIScale", frame)
+    uiScale.Scale = 1.0
+
+    frame.MouseEnter:Connect(function()
+        playAudio(HOVER_SOUND_ID, 0.3)
+        TweenService:Create(uiScale, TweenInfo.new(0.4, Enum.EasingStyle.Exponential, Enum.EasingDirection.Out), {Scale = 1.02}):Play()
+    end)
+    frame.MouseLeave:Connect(function()
+        TweenService:Create(uiScale, TweenInfo.new(0.3, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {Scale = 1.0}):Play()
+    end)
+
+    local lbl = Instance.new("TextLabel", frame)
+    lbl.Size = UDim2.new(0.5, 0, 1, 0)
+    lbl.Position = UDim2.new(0, 12, 0, 0)
+    lbl.BackgroundTransparency = 1
+    lbl.Text = labelText
+    lbl.TextColor3 = Color3.fromRGB(180, 180, 190)
+    lbl.TextSize = 13
+    lbl.Font = Enum.Font.JosefinSans
+    lbl.TextXAlignment = Enum.TextXAlignment.Left
+    lbl.ZIndex = 4
+    lbl:SetAttribute("IsSubText", true)
+    table.insert(allLabels, lbl)
+    
+    local box = Instance.new("TextBox", frame)
+    box.Size = UDim2.new(0.25, 0, 0, 24)
+    box.Position = UDim2.new(1, -145, 0.5, -12)
+    box.Text = defaultText
+    box.ZIndex = 4
+    box.TextColor3 = Color3.fromRGB(255, 255, 255)
+    box.TextSize = 12
+    box.Font = Enum.Font.JosefinSans
+    Instance.new("UICorner", box).CornerRadius = UDim.new(0, 4)
+    table.insert(allInputs, box)
+    
+    box.Focused:Connect(function()
+        playAudio(CLICK_SOUND_ID, 0.6)
+    end)
+
+    box.FocusLost:Connect(function()
+        if not menuVisible then return end
+        callback(box.Text)
+    end)
+    return frame
+end
+
+local function addButton(tabName, text, color, callback)
+    local p = panels[tabName]
+    local b = Instance.new("TextButton", p)
+    b.Size = UDim2.new(0.96, 0, 0, 36)
+    b.Text = text
+    b.TextSize = 13
+    b.Font = Enum.Font.JosefinSans
+    b.ZIndex = 4
+    Instance.new("UICorner", b).CornerRadius = UDim.new(0, 6)
+    table.insert(allButtons, b)
+    applyGlossyStyle(b, false)
+    
+    b.MouseButton1Click:Connect(function()
+        if not menuVisible then return end
+        callback()
+    end)
+    return b
+end
+
+-- ────────────────────────────────────────────
+-- POPULATING FUNCTIONAL ELEMENTS
+-- ────────────────────────────────────────────
+
+-- COMBAT TAB
+addToggle("Combat", "Enable Aim Assist (Hold RMB)", false, function(v)
+    aimAssistEnabled = v
+    if not v then aimActive = false; currentTarget = nil end
+end)
+addTextBox("Combat", "Aim FOV Radius", "150", function(t)
+    local v = tonumber(t)
+    if v then 
+        FOV_RADIUS = math.max(10, v)
+        fovCircle.Radius = FOV_RADIUS
+    end
+end)
+addTextBox("Combat", "Aim Snappiness (1-10)", "5", function(t)
+    local v = tonumber(t); if v then aimSmoothInput = math.clamp(v, 1, 10) end
+end)
+addTextBox("Combat", "FOV Decal / Asset ID", fovDecalId, function(t)
+    local cleanId = t:match("%d+")
+    if cleanId then
+        fovDecalId = cleanId
+        setFovDecalImage(cleanId)
+    end
+end)
+addTextBox("Combat", "FOV Decal Transparency (0-10)", tostring(fovDecalTransparency * 10), function(t)
+    local v = tonumber(t)
+    if v then
+        local clampedVal = math.clamp(v, 0, 10)
+        fovDecalTransparency = (clampedVal > 1) and (clampedVal / 10) or clampedVal
+        FovDecalImage.ImageTransparency = fovDecalTransparency
+    end
+end)
+
+-- MOVEMENT TAB
+local ProximityPromptService = game:GetService("ProximityPromptService")
+local instantPickupEnabled = false
+local pickupKeybind = Enum.KeyCode.E
+
+local function applyInstantPrompt(prompt)
+    if prompt:IsA("ProximityPrompt") then
+        prompt.HoldDuration = 0
+    end
+end
+
+for _, obj in ipairs(Workspace:GetDescendants()) do
+    applyInstantPrompt(obj)
+end
+Workspace.DescendantAdded:Connect(applyInstantPrompt)
+
+ProximityPromptService.PromptButtonHoldBegan:Connect(function(prompt)
+    if instantPickupEnabled then
+        if fireproximityprompt then
+            fireproximityprompt(prompt, 0, true)
+        else
+            prompt.HoldDuration = 0
+        end
+    end
+end)
+
+addToggle("Movement", "Instant Pickup (No Delay)", false, function(v)
+    instantPickupEnabled = v
+end)
+
+addTextBox("Movement", "Pickup Key (e.g. E, F, V)", "E", function(t)
+    local keyName = t:upper():gsub("%s+", "")
+    local success, key = pcall(function() return Enum.KeyCode[keyName] end)
+    if success and key then
+        pickupKeybind = key
+        for _, prompt in ipairs(Workspace:GetDescendants()) do
+            if prompt:IsA("ProximityPrompt") then
+                prompt.KeyboardKeyCode = key
+            end
+        end
+    end
+end)
+addToggle("Movement", "Fly System", false, function(v)
+    if v then if not flying then startFlying() end else stopFlying() end
+end)
+addTextBox("Movement", "Fly Configuration Speed", "50", function(t)
+    local v = tonumber(t); if v and v > 0 then flySpeed = v end
+end)
+addToggle("Movement", "WalkSpeed Modifier", false, function(v)
+    speedEnabled = v; updateWalkSpeed()
+end)
+addTextBox("Movement", "WalkSpeed Level Target", "16", function(t)
+    local v = tonumber(t); if v and v > 0 then walkSpeed = v; updateWalkSpeed() end
+end)
+addToggle("Movement", "TpWalk Mechanics", false, function(v)
+    tpWalkEnabled = v
+end)
+addTextBox("Movement", "TpWalk Velocity Vector", "50", function(t)
+    local v = tonumber(t); if v and v > 0 then tpWalkSpeed = v end
+end)
+addToggle("Movement", "Noclip Collision Bypass", false, function(v)
+    noclipEnabled = v
+end)
+addTextBox("Movement", "Goto Player (Username)", "", function(t) end)
+local gotoFrame = panels["Movement"]:GetChildren()[#panels["Movement"]:GetChildren()]
+addButton("Movement", "Teleport to Player", nil, function()
+    local txtBox = gotoFrame:FindFirstChildOfClass("TextBox")
+    local name = txtBox and txtBox.Text:lower() or ""
+    if name == "" then return end
+    local target = nil
+    for _, p in pairs(Players:GetPlayers()) do
+        if p.Name:lower() == name or p.DisplayName:lower() == name then
+            target = p; break
+        end
+    end
+    if target and target.Character and target.Character:FindFirstChild("HumanoidRootPart") then
+        root.CFrame = target.Character.HumanoidRootPart.CFrame * CFrame.new(0, 0, 3)
+    end
+end)
+
+-- VISUALS TAB
+addToggle("Visuals", "Enable Custom Cursor", true, function(v)
+    customCursorEnabled = v
+    updateSystemCursorState()
+end)
+addTextBox("Visuals", "Cursor Decal / Asset ID", customCursorId, function(t)
+    local cleanId = t:match("%d+")
+    if cleanId then
+        customCursorId = cleanId
+        setCursorImage(cleanId)
+    end
+end)
+addTextBox("Visuals", "Cursor Size (PX)", tostring(customCursorSize), function(t)
+    local val = tonumber(t)
+    if val and val > 5 then
+        customCursorSize = val
+        CustomCursorImage.Size = UDim2.new(0, val, 0, val)
+    end
+end)
+addToggle("Visuals", "Active Player ESP Rendering", false, function(v)
+    toggleESP(v)
+end)
+addTextBox("Visuals", "Local Camera FOV Setting", "70", function(t)
+    local v = tonumber(t); if v then camera.FieldOfView = math.clamp(v, 30, 120) end
+end)
+addTextBox("Visuals", "Spectate Target User", "", function(t) end)
+local specFrame = panels["Visuals"]:GetChildren()[#panels["Visuals"]:GetChildren()]
+
+addButton("Visuals", "Toggle Target View Perspective", Color3.fromRGB(0, 120, 150), function()
+    if spectatingEnabled then
+        spectatingEnabled = false
+        camera.CameraSubject = localPlayer.Character and localPlayer.Character:FindFirstChildOfClass("Humanoid") or nil
+    else
+        local txtBox = specFrame:FindFirstChildOfClass("TextBox")
+        local name = txtBox and txtBox.Text:lower() or ""
+        local tp = nil
+        for _, p in pairs(Players:GetPlayers()) do if p.Name:lower() == name and p ~= localPlayer then tp = p; break end end
+        if tp and tp.Character and tp.Character:FindFirstChildOfClass("Humanoid") then
+            spectatingEnabled = true
+            camera.CameraSubject = tp.Character:FindFirstChildOfClass("Humanoid")
+        end
+    end
+end)
+
+-- SETTINGS TAB
+addToggle("Settings", "Enable Rainbow Accent", true, function(v)
+    rainbowEnabled = v
+    if not v then UIStroke.Color = Color3.fromRGB(80, 80, 100) end
+end)
+
+-- Background Decal Quick Swapper
+addTextBox("Settings", "GUI Decal Image ID", GUI_BACKGROUND_DECAL_ID, function(t)
+    local cleanId = t:match("%d+")
+    if cleanId then
+        GUI_BACKGROUND_DECAL_ID = cleanId
+        GuiBackground.Image = getAssetUrl(cleanId)
+    end
+end)
+
+-- Main Logo Quick Swapper
+addTextBox("Settings", "Main Logo Decal ID", MAIN_LOGO_DECAL_ID, function(t)
+    local cleanId = t:match("%d+")
+    if cleanId then
+        MAIN_LOGO_DECAL_ID = cleanId
+        BtnLabel.Image = getAssetUrl(cleanId)
+    end
+end)
+
+addButton("Settings", "Theme: OLED (Pure Black)", Color3.fromRGB(10, 10, 10), function()
+    applyTheme("OLED")
+end)
+addButton("Settings", "Theme: Dark (Slate Gray)", Color3.fromRGB(44, 48, 56), function()
+    applyTheme("Dark")
+end)
+addButton("Settings", "Theme: Light (Clean White)", Color3.fromRGB(180, 185, 195), function()
+    applyTheme("Light")
+end)
+
+addButton("Settings", "Inject Infinite Yield Core", nil, function()
+    loadstring(game:HttpGet('https://raw.githubusercontent.com/EdgeIY/infiniteyield/master/source'))()
+end)
+addButton("Settings", "Execute Dynamic Invisible FE", nil, function()
+    loadstring(game:HttpGet('https://pastebin.com/raw/3Rnd9rHf'))()
+end)
+addButton("Settings", "Load Integrated Emote Engine", nil, function()
+    loadstring(game:HttpGet("https://raw.githubusercontent.com/7yd7/Hub/refs/heads/Branch/GUIS/Emotes.lua"))()
+end)
+addButton("Settings", "Run External Yarhm Interface", nil, function()
+    local src = ""
+    pcall(function() src = game:HttpGet("https://yarhm.com", false) end)
+    if src == "" then
+        src = game:HttpGet("https://raw.githubusercontent.com/Joystickplays/psychic-octo-invention/main/source/yarhm/1.21/yarhm.lua", false)
+    end
+    loadstring(src)()
+end)
+addButton("Settings", "Acquire Map Teleportation Tool", nil, function()
+    local tool = Instance.new("Tool")
+    tool.Name = "Teleport Tool"; tool.RequiresHandle = false
+    tool.Activated:Connect(function() if root then root.CFrame = CFrame.new(localPlayer:GetMouse().Hit.Position + Vector3.new(0, 3, 0)) end end)
+    tool.Parent = localPlayer:WaitForChild("Backpack")
+end)
+
+-- ────────────────────────────────────────────
+-- ADVANCED RENDERING RUNTIME ENGINE
+-- ────────────────────────────────────────────
+function stopFlying()
+    flying = false
+    if bv then bv:Destroy(); bv = nil end
+    if bg then bg:Destroy(); bg = nil end
+end
+function startFlying()
+    if not root then return end
+    flying = true
+    bv = Instance.new("BodyVelocity", root); bg = Instance.new("BodyGyro", root)
+    bv.MaxForce = Vector3.new(1e5,1e5,1e5)
+    bg.MaxTorque = Vector3.new(1e5,1e5,1e5); bg.P = 12500
+end
+function updateWalkSpeed()
+    if humanoid then humanoid.WalkSpeed = speedEnabled and walkSpeed or 16 end
+end
+local function isEnemy(p)
+    if not localPlayer.Team or not p.Team then return true end
+    return p.Team ~= localPlayer.Team
+end
+local function hasLOS(targetPart)
+    local origin = camera.CFrame.Position
+    local rp = RaycastParams.new()
+    rp.FilterDescendantsInstances = IGNORE_LIST
+    rp.FilterType = Enum.RaycastFilterType.Exclude
+    local result = Workspace:Raycast(origin, targetPart.Position - origin, rp)
+    return not result or result.Instance:IsDescendantOf(targetPart.Parent)
+end
+local function getClosestInFOV()
+    local closest, best = nil, FOV_RADIUS
+    local screenCenter = Vector2.new(camera.ViewportSize.X / 2, camera.ViewportSize.Y / 2)
+    for _, p in pairs(Players:GetPlayers()) do
+        if p ~= localPlayer and p.Character and p.Character:FindFirstChild(aimTargetPart) and isEnemy(p) then
+            local part = p.Character[aimTargetPart]
+            local sp, onScreen = camera:WorldToViewportPoint(part.Position)
+            if onScreen then
+                local d = (Vector2.new(sp.X, sp.Y) - screenCenter).Magnitude
+                if d < best and hasLOS(part) then 
+                    best = d; closest = p 
+                end
+            end
+        end
+    end
+    return closest
+end
+
+local activeTracers, activeBoxes, activeLabels = {}, {}, {}
+local function createESP(tp)
+    if tp == localPlayer then return end
+    local line = Drawing.new("Line"); line.Thickness = 1.5; line.Transparency = 0.7; line.Visible = false
+    local sq   = Drawing.new("Square"); sq.Thickness = 1.5; sq.Filled = false; sq.Transparency = 0.7; sq.Visible = false
+    local txt  = Drawing.new("Text"); txt.Size = 13; txt.Center = true; txt.Outline = true; txt.OutlineColor = Color3.new(0,0,0)
+    txt.Visible = false
+    activeTracers[tp] = line; activeBoxes[tp] = sq; activeLabels[tp] = txt
+end
+local function removeESP(tp)
+    for _, t in pairs({activeTracers, activeBoxes, activeLabels}) do
+        if t[tp] then t[tp]:Destroy(); t[tp] = nil end
+    end
+end
+for _, p in ipairs(Players:GetPlayers()) do createESP(p) end
+Players.PlayerAdded:Connect(createESP)
+Players.PlayerRemoving:Connect(removeESP)
+
+function toggleESP(state)
+    espEnabled = state
+    if not state then
+        for _,v in pairs(activeTracers) do v.Visible = false end
+        for _,v in pairs(activeBoxes)   do v.Visible = false end
+        for _,v in pairs(activeLabels)  do v.Visible = false end
+    end
+end
+
+UserInputService.InputBegan:Connect(function(input, processed)
+    if not processed and input.UserInputType == Enum.UserInputType.MouseButton2 then aimActive = true end
+end)
+UserInputService.InputEnded:Connect(function(input)
+    if input.UserInputType == Enum.UserInputType.MouseButton2 then aimActive = false; currentTarget = nil end
+end)
+
+RunService.Heartbeat:Connect(function(dt)
+    if tpWalkEnabled and root and humanoid and humanoid.MoveDirection.Magnitude > 0 then
+        local moveDir = humanoid.MoveDirection
+        local currentVel = root.AssemblyLinearVelocity
+        local targetVel = moveDir * tpWalkSpeed
+        
+        local newVel = currentVel:Lerp(targetVel, 0.25)
+        root.AssemblyLinearVelocity = newVel
+        
+        local lookDir = root.CFrame.LookVector
+        root.CFrame = CFrame.new(root.Position, root.Position + moveDir)
+    end
+end)
+
+RunService.RenderStepped:Connect(function(dt)
+    updateSystemCursorState()
+
+    if customCursorEnabled then
+        local mousePos = UserInputService:GetMouseLocation()
+        CustomCursorImage.Position = UDim2.new(0, mousePos.X, 0, mousePos.Y)
+        CustomCursorImage.Visible = true
+    else
+        CustomCursorImage.Visible = false
+    end
+
+    if aimAssistEnabled and not spectatingEnabled then
+        local screenCenter = Vector2.new(camera.ViewportSize.X / 2, camera.ViewportSize.Y / 2)
+        
+        if fovDecalEnabled then
+            FovDecalImage.Position = UDim2.new(0, screenCenter.X, 0, screenCenter.Y)
+            FovDecalImage.Size = UDim2.new(0, FOV_RADIUS * 2, 0, FOV_RADIUS * 2)
+            FovDecalImage.Rotation = (FovDecalImage.Rotation + (dt * fovDecalRotationSpeed)) % 360
+            FovDecalImage.ImageTransparency = fovDecalTransparency
+            FovDecalImage.Visible = true
+        else
+            FovDecalImage.Visible = false
+        end
+        
+        if showDefaultFovCircle then
+            fovCircle.Position = screenCenter
+            fovCircle.Radius = FOV_RADIUS
+            fovCircle.Visible = true
+        else
+            fovCircle.Visible = false
+        end
+    else
+        fovCircle.Visible = false
+        FovDecalImage.Visible = false
+    end
+
+    for tp, line in pairs(activeTracers) do
+        local sq = activeBoxes[tp]; local lbl2 = activeLabels[tp]
+        local char = tp.Character; local tRoot = char and char:FindFirstChild("HumanoidRootPart"); local tHum = char and char:FindFirstChildOfClass("Humanoid")
+        if espEnabled and tRoot and tHum and tHum.Health > 0 then
+            local sp, onScreen = camera:WorldToViewportPoint(tRoot.Position)
+            if onScreen then
+                local col = isEnemy(tp) and Color3.fromRGB(255, 70, 70) or Color3.fromRGB(50, 255, 130)
+              
+                line.From = Vector2.new(camera.ViewportSize.X / 2, camera.ViewportSize.Y); line.To = Vector2.new(sp.X, sp.Y); line.Color = col
+                line.Visible = true
+                local topP, topS = camera:WorldToViewportPoint(tRoot.Position + Vector3.new(0, 3, 0))
+                local botP, botS = camera:WorldToViewportPoint(tRoot.Position - Vector3.new(0, 3.5, 0))
+                if topS and botS then
+                    local bh = math.abs(topP.Y - botP.Y); local bw = bh / 1.8
+                    sq.Size = Vector2.new(bw, bh)
+                    sq.Position = Vector2.new(sp.X - bw / 2, topP.Y); sq.Color = col
+                    sq.Visible = true
+                    lbl2.Text = string.format("%s\n[%d HP]", tp.Name, math.floor(tHum.Health))
+                    lbl2.Position = Vector2.new(sp.X, topP.Y - 30)
+                    lbl2.Color = col; lbl2.Visible = true
+                else sq.Visible = false; lbl2.Visible = false end
+            else line.Visible = false; sq.Visible = false; lbl2.Visible = false end
+        else line.Visible = false; sq.Visible = false; lbl2.Visible = false end
+    end
+
+    if noclipEnabled and character then
+        for _, part in ipairs(character:GetChildren()) do if part:IsA("BasePart") then part.CanCollide = false end end
+    end
+    
+    if aimAssistEnabled and aimActive and not spectatingEnabled then
+        local targetValid = false
+        if currentTarget and currentTarget.Parent and currentTarget.Parent:FindFirstChildOfClass("Humanoid") then
+            local hum = currentTarget.Parent:FindFirstChildOfClass("Humanoid")
+            if hum.Health > 0 and hasLOS(currentTarget) then targetValid = true end
+        end
+        if not targetValid then
+            local nextTargetPlayer = getClosestInFOV()
+            currentTarget = (nextTargetPlayer and nextTargetPlayer.Character) and nextTargetPlayer.Character:FindFirstChild(aimTargetPart) or nil
+        end
+        if currentTarget then
+            camera.CFrame = camera.CFrame:Lerp(CFrame.new(camera.CFrame.Position, currentTarget.Position), getEngineSmoothness())
+        end
+    end
+    
+    if flying and root and bv and bg and not spectatingEnabled then
+        local move = Vector3.zero
+        if UserInputService:IsKeyDown(Enum.KeyCode.W)       then move += camera.CFrame.LookVector end
+        if UserInputService:IsKeyDown(Enum.KeyCode.S)           then move -= camera.CFrame.LookVector end
+        if UserInputService:IsKeyDown(Enum.KeyCode.A)           then move -= camera.CFrame.RightVector end
+        if UserInputService:IsKeyDown(Enum.KeyCode.D)           then move += camera.CFrame.RightVector end
+        if UserInputService:IsKeyDown(Enum.KeyCode.Space)       then move += Vector3.new(0, 1, 0) end
+        if UserInputService:IsKeyDown(Enum.KeyCode.LeftControl) then move -= Vector3.new(0, 1, 0) end
+        if move.Magnitude > 0 then move = move.Unit end
+        
+        bv.Velocity = move * flySpeed
+        local lookDir = camera.CFrame.LookVector
+        bg.CFrame = CFrame.new(root.Position, root.Position + Vector3.new(lookDir.X, 0, lookDir.Z))
+    end
+end)
+
+localPlayer.CharacterAdded:Connect(function(newChar)
+    stopFlying(); aimActive = false; currentTarget = nil; character = newChar
+    humanoid = newChar:WaitForChild("Humanoid"); root = newChar:WaitForChild("HumanoidRootPart")
+    IGNORE_LIST = {localPlayer.Character, camera}
+    task.wait(0.2); updateWalkSpeed()
+end)
+
+applyTheme("OLED")
+task.spawn(runIntroSequence)
+print("FACHub (Early) Launched")
